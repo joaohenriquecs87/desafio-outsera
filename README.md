@@ -40,6 +40,7 @@ desafio-outsera/
 |   |-- main.py              # FastAPI app, lifespan, rota principal
 |   |-- database.py          # Conexões SQLite, criação de tabelas
 |   |-- importer.py          # Leitura e parse do CSV
+|   |-- models.py            # Modelos do SQLAlchemy
 |   |-- services.py          # Regras de negócio e cálculo de intervalos
 |   |-- schemas.py           # Modelos Pydantic (request e response)
 |   |-- config.py            # Configurações
