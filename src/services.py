@@ -1,134 +1,91 @@
 import logging
 from abc import ABC, abstractmethod
-from sqlite3 import Connection
+from sqlalchemy import select
+from sqlalchemy.orm import Session, selectinload
 from pydantic import BaseModel
+
 
 logger = logging.getLogger(__name__)
 
+from src.models import Producer, Nomination
+
 from src.schemas import (
-    Producer,
     ProducerWinner,
-    Nomination,
-    NominationProducer,
     IntervalWinners,
     Interval
 )
 
 class BaseService(ABC):
-    def __init__(self, conn: Connection):
-        self.connection = conn
+    def __init__(self, session: Session):
+        self.session = session
 
     @abstractmethod
-    def create(self, obj: BaseModel, commit=True):
+    def get_or_create(self, obj: BaseModel, commit=True):
         pass
 
     def commit(self):
-        self.connection.commit()
+        self.session.commit()
 
     def rollback(self):
-        self.connection.rollback()
+        self.session.rollback()
 
 class ProducerService(BaseService):
-    def create(self, producer: Producer, commit=True):
-        cursor = self.connection.cursor()
-
-        cursor.execute(
-            "INSERT INTO producers (name) VALUES (?)",
-            (producer.name.strip(),),
-        )
-
-        producer.id = cursor.lastrowid
-
+    def get_or_create(self, producer: Producer, commit=True) -> Producer:
+        p = self.get_producer_by_name(producer.name)
+        if p:
+            return p
+        
+        self.session.add(producer)
+        self.session.flush()
         if commit:
             self.commit()
+            self.session.refresh(producer)
+        return producer
 
     def get_producer_by_name(self, name: str) -> Producer:
-        cursor = self.connection.cursor()
-        cursor.execute(
-            "SELECT id, name FROM producers WHERE name = ?",
-            (name,),
-        )
-        row = cursor.fetchone()
-        return Producer(id=row[0], name=row[1])
-
-    def list_producers_with_winner_and_year(self) -> list[ProducerWinner]:
-        cursor = self.connection.cursor()
-        cursor.execute(
-            """
-                SELECT 
-                    p.id,
-                    p.name,
-                    n.year,
-                    n.is_winner 
-                FROM producers p 
-                JOIN nomination_producers np on np.producer_id = p.id
-                JOIN nominations n on n.id = np.nomination_id
-                WHERE n.is_winner = 1
-                ORDER BY p.name;
-            """
-        )
-
-        rows = cursor.fetchall()
-        return [ProducerWinner(id=r[0], name=r[1], year=r[2], is_winner=r[3]) for r in rows]
-
+        stmt = select(Producer).where(Producer.name == name)
+        return self.session.scalar(stmt)
 
 class NominationService(BaseService):
-    def create(self, nomination: Nomination, commit=True):
-        cursor = self.connection.cursor()
+    def get_or_create(self, nomination: Nomination, commit=True) -> Nomination:
+        n = self.get_nomination_by_title_and_year(nomination.title, nomination.year)
+        if n:
+            return n
 
-        cursor.execute(
-            "INSERT INTO nominations (title, studios, year, is_winner) VALUES (?, ?, ?, ?)",
-            (
-                nomination.title.strip(),
-                nomination.studios.strip(),
-                nomination.year,
-                nomination.is_winner,
-            ),
-        )
-
-        nomination.id = cursor.lastrowid
-
+        self.session.add(nomination)
+        self.session.flush()
         if commit:
             self.commit()
+            self.session.refresh(nomination)
+
+        return nomination
+
+    def update(self, nomination: Nomination) -> Nomination:
+        self.commit()
+        self.session.refresh(nomination)
+
+        return nomination
+
+    def list_nominations_winner(self) -> list[Nomination]:
+        stmt = select(Nomination).options(selectinload(Nomination.producers)).where(Nomination.is_winner == True)
+        return self.session.scalars(stmt).all()
 
     def get_nomination_by_title_and_year(self, title: str, year: int) -> Nomination:
-            cursor = self.connection.cursor()
-            cursor.execute(
-                "SELECT id, title, studios, year, is_winner FROM nominations WHERE title = ? AND year = ?",
-                (title, year,),
-            )
-            row = cursor.fetchone()
-            return Nomination(
-                id=row[0],
-                title=row[1],
-                studios=row[2],
-                year=row[3],
-                is_winner=row[4],
-            )
-
-class NominationProducerService(BaseService):
-    def create(self, nomination_producer: NominationProducer, commit=True):
-        cursor = self.connection.cursor()
-
-        cursor.execute(
-            "INSERT INTO nomination_producers (nomination_id, producer_id) VALUES (?, ?)",
-            (
-                nomination_producer.nomination_id,
-                nomination_producer.producer_id,
-            ),
+        stmt = select(Nomination).where(
+            Nomination.title == title,
+            Nomination.year == year
         )
+        return self.session.scalar(stmt)
 
-        if commit:
-            self.commit()
-
-def build_interval_report(winners: list[ProducerWinner]) -> list[IntervalWinners]:
+def build_interval_report(winners: list[Nomination]) -> list[IntervalWinners]:
     producers_with_year_winners: dict[str, str, list[int]] = {}
-    for pw in winners:
-        try:
-            producers_with_year_winners[pw.id]["name"] = pw.name
-            producers_with_year_winners[pw.id]["years"].append(pw.year)
-        except KeyError:
-            producers_with_year_winners[pw.id] = {"name": pw.name, "years": [pw.year]}
+    for nom in winners:
+        for p in nom.producers:
+            try:
+                producers_with_year_winners[p.id]["name"] = p.name
+                producers_with_year_winners[p.id]["years"].append(nom.year)
+            except KeyError:
+                producers_with_year_winners[p.id] = {"name": p.name, "years": [nom.year]}
 
     interval_winners: dict[str, list[dict]] = {}
     for key, item in producers_with_year_winners.items():

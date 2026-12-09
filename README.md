@@ -55,7 +55,7 @@ desafio-outsera/
 
 #### Banco de dados
 
-O requisito do desafio pede banco em memória com SGBD embarcado. Utilizei o SQLite puro (sqlite3) por ser simples e não exigir pacote extra na instalação. A conexão fica aberta durante todo o ciclo da aplicação e é fechada no shutdown.
+O requisito do desafio pede banco em memória com SGBD embarcado. Nesta branch, a camada de persistência foi migrada para SQLAlchemy (ORM) utilizando SQLite em memória (sqlite:///:memory:). Para manter o banco persistente durante todo o ciclo de vida da aplicação e permitir o acesso seguro entre as threads do FastAPI, a engine utiliza StaticPool com check_same_thread=False, enquanto cada requisição recebe sua própria instância isolada de Session.
 
 #### Formato da Resposta
 O endpoint de resposta retorna um **IntervalWinners** que contém 2 listas denominadas **min** e **max**, ambas contendo **Intevral** com:

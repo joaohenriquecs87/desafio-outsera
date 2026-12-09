@@ -2,7 +2,7 @@ import logging
 from logging import Logger
 from contextlib import asynccontextmanager
 from typing import Annotated
-from sqlite3 import Connection
+from sqlalchemy.orm import Session
 
 logging.basicConfig(
     level=logging.INFO,
@@ -11,27 +11,26 @@ logging.basicConfig(
 
 from fastapi import FastAPI, Depends, Request
 from src import config
-from src.database import create_db_and_tables, get_connection
+from src.database import get_session
 from src.importer import import_csv
-from src.services import ProducerService, build_interval_report
+from src.services import NominationService, build_interval_report
 
 logger = logging.getLogger(__name__)
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     logger.info("Iniciando aplicação")
-    conn = get_connection()
-    create_db_and_tables(conn)
-    import_csv(conn, config.CSV_PATH)
-    app.state.db = conn
+    session = get_session()
+    import_csv(session, config.CSV_PATH)
+    app.state.session = session
     yield
-    conn.close()
+    session.close()
     logger.info("Aplicação encerrada.")
 
-def get_db(request: Request) -> Connection:
-    return request.app.state.db
+def get_db(request: Request) -> Session:
+    return request.app.state.session
 
-DbSession = Annotated[Connection, Depends(get_db)]
+DbSession = Annotated[Session, Depends(get_db)]
 
 app = FastAPI(
     lifespan=lifespan,
@@ -39,6 +38,6 @@ app = FastAPI(
 )
 
 @app.get("/interval-winners")
-def interval_winners(conn: DbSession):
-    producers_winners = ProducerService(conn).list_producers_with_winner_and_year()
-    return build_interval_report(producers_winners)
+def interval_winners(session: DbSession):
+    nominations_winners = NominationService(session).list_nominations_winner()
+    return build_interval_report(nominations_winners)
